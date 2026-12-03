@@ -1,7 +1,6 @@
-"""Diagnóstico interpretable de un SMS (sección 6).
+"""Diagnóstico de un SMS con evaluar_sms_peruano (sección 6 del notebook).
 
-Código tomado del notebook v9. Único cambio: evaluar_sms_peruano recibe modelo_gatillo como
-argumento, en lugar de leerlo del notebook.
+A diferencia del notebook de Colab, evaluar_sms_peruano recibe modelo_gatillo como argumento.
 """
 import re
 
@@ -9,10 +8,9 @@ from .caracteristicas import PALABRAS_URGENCIA
 from .catalogo import REGEX_ENLACE_AMPLIO, detectar_entidades, normalizar
 
 
-# Inferencia en vivo y diagnóstico interactivo
+# Diagnóstico de un SMS
 
-# Palabras gatillo por categoría psicológica (sin tildes). En la v4 el gatillo se detectaba
-# con estas listas; en la v5 solo se usan para compararlas con el clasificador de abajo.
+# palabras de cada gatillo (sin tildes); solo se usan para compararlas con el clasificador de gatillos
 GATILLOS_DIAGNOSTICO = {
     "URGENCIA_MIEDO": ["urgente", "bloquead", "suspend", "expira", "vence", "inmediat", "24h", "24 horas",
                        "cancelad", "desactivad", "alerta", "no reconocid", "ultimo aviso", "hoy mismo",
@@ -43,11 +41,9 @@ def _gatillo_por_palabras(texto_norm):
 
 def evaluar_sms_peruano(texto_sms, modelo, label_encoder, modelo_gatillo, verbose=True):
     '''
-    Recibe un SMS en texto plano, lo pasa por el pipeline completo (preprocesamiento
-    -> TF-IDF + features estilísticas -> modelo entrenado) y devuelve un diagnóstico
-    interpretable. La clase sale de modelo.predict(), igual que en las métricas del test;
-    el "riesgo %" es la probabilidad estimada de SMISHING (solo informativa).
-    modelo_gatillo es el clasificador del gatillo psicológico entrenado en el notebook.
+    Pasa el SMS por el pipeline y devuelve la clase (modelo.predict), el riesgo %
+    (probabilidad de SMISHING, solo informativa) y el gatillo. modelo_gatillo es el
+    clasificador de gatillos que se entrena en la sección 6 del notebook.
     '''
     pred = label_encoder.inverse_transform(modelo.predict([texto_sms]))[0]
     proba_smishing = modelo.predict_proba([texto_sms])[0][list(label_encoder.classes_).index("SMISHING")]

@@ -1,6 +1,4 @@
 """Carga de los tres datasets de referencia en inglés (sección 1 del notebook).
-
-Código tomado del notebook v9, sin cambios.
 """
 import numpy as np
 import pandas as pd
@@ -16,7 +14,7 @@ def cargar_uci_sms(path="SMSSpamCollection.csv"):
 
 
 def cargar_dataset_5971(path="Dataset_5971.csv"):
-    """Dataset_5971: variante etiquetada de SMS spam/smishing en inglés."""
+    """Dataset_5971 (Mendeley)."""
     df = pd.read_csv(path)
     df["label_norm"] = df["LABEL"].str.lower()
     df["label_original"] = df["label_norm"]
@@ -27,11 +25,7 @@ def cargar_dataset_5971(path="Dataset_5971.csv"):
 
 
 def cargar_analysis_dataset(path="analysisdataset.csv"):
-    """
-    Dataset real de smishing con metadatos de analisis de URL/dominio
-    (score de motores de deteccion estilo VirusTotal: Phishing, Malicious, etc.)
-    Se deriva la etiqueta binaria: si Phishing>0 o Malicious>0 => SMISHING.
-    """
+    """Smishtank (analysisdataset.csv): es SMISHING si algún motor marcó la URL como phishing o maliciosa."""
     df = pd.read_csv(path, encoding="latin-1")
     df = df.dropna(subset=["MainText"])
     riesgo = (df["Phishing"].fillna(0) > 0) | (df["Malicious"].fillna(0) > 0)

@@ -1,6 +1,4 @@
-"""Traducción y adaptación del corpus internacional al contexto peruano (sección 2.4).
-
-Código tomado del notebook v9, sin cambios.
+"""Adaptación de los SMS en inglés al contexto peruano con Gemini (sección 2.4 del notebook).
 """
 import hashlib
 import os
@@ -19,15 +17,13 @@ from .catalogo import (
 from .gemini import CONTEXTO_INVESTIGACION_TXT, _es_rechazo, llamar_gemini, quitar_casi_duplicados
 
 
-# Traducción y adaptación semántica del corpus internacional al contexto peruano.
-# No es una traducción literal: Gemini conserva la intención y el mecanismo
-# persuasivo de cada SMS real, y reemplaza marcas, montos y lugares extranjeros
-# por equivalentes peruanos del catálogo (criterio de inclusión de la ficha).
+# No es una traducción literal: Gemini mantiene la intención y el gatillo de cada SMS real
+# y cambia las marcas, montos y lugares por equivalentes peruanos del catálogo.
 
 
 class MensajeAdaptado(BaseModel):
     id: int
-    inicio_original: str   # primeras palabras del original, copiadas: permite verificar el emparejamiento
+    inicio_original: str  # para verificar que el id corresponde al original
     texto_adaptado: str
     descartar: bool
     gatillo: str
@@ -38,7 +34,7 @@ class TandaAdaptada(BaseModel):
 
 
 def _id_texto(texto):
-    """Identificador estable de un SMS (sirve para retomar desde el checkpoint)."""
+    """Id corto y estable de un SMS, para retomar desde el checkpoint."""
     return hashlib.md5(str(texto).encode("utf-8")).hexdigest()[:12]
 
 
@@ -47,16 +43,13 @@ def _catalogo_como_texto():
 
 
 def seleccionar_candidatos(referencia, seed=42, largo_min=20, largo_max=400):
-    """Ordena los SMS de referencia por prioridad de adaptación.
-    SMISHING: primero fraude verificado (analysis_dataset_real y la etiqueta 'smishing'
-    de Dataset_5971), luego spam de UCI/5971 (que Gemini puede descartar si es solo
-    publicidad sin intención de fraude). HAM: solo UCI y Dataset_5971, porque el 'HAM'
-    de analysis_dataset_real solo significa 'URL no detectada', no 'legítimo verificado'."""
+    """Ordena los SMS a adaptar. SMISHING: primero el fraude verificado (Smishtank y la etiqueta
+    'smishing' de Dataset_5971) y luego el spam. HAM: solo UCI y Dataset_5971, porque en
+    Smishtank HAM solo significa que la URL no se detectó."""
     ref = referencia.copy()
     ref["largo"] = ref["text"].astype(str).str.len()
     ref = ref[(ref["largo"] >= largo_min) & (ref["largo"] <= largo_max)].reset_index(drop=True)
-    # Dataset_5971 repite muchos SMS de UCI con pequeñas ediciones: se quitan los casi
-    # duplicados ANTES de adaptar, para no adaptar dos veces el mismo mensaje.
+    # Dataset_5971 repite SMS del UCI con pequeños cambios: se quitan antes de adaptar
     ref, n_casi = quitar_casi_duplicados(ref, umbral=0.90)
     print(f"Casi-duplicados eliminados del corpus de referencia antes de adaptar: {n_casi}")
 
@@ -127,8 +120,7 @@ def _prompt_adaptar_ham(lote, lugares):
 
 
 def _emparejamiento_valido(original, inicio_devuelto):
-    """Comprueba que el id devuelto corresponde al SMS original correcto: la primera
-    palabra que Gemini dice haber copiado debe estar entre las 5 primeras del original."""
+    """La primera palabra que copió Gemini tiene que estar entre las 5 primeras del original."""
     palabras_orig = re.findall(r"[a-z0-9]+", normalizar(original))[:5]
     palabras_dev = re.findall(r"[a-z0-9]+", normalizar(inicio_devuelto))
     return bool(palabras_dev) and palabras_dev[0] in palabras_orig
@@ -137,9 +129,7 @@ def _emparejamiento_valido(original, inicio_devuelto):
 def adaptar_corpus_internacional(client, modelo, referencia, n_por_clase=1000, tam_lote=15,
                                  archivo_checkpoint="dataset_traducido_adaptado.csv",
                                  pausa_entre_llamadas=1.0, seed=42, solo_checkpoint=False):
-    """Traduce y adapta hasta n_por_clase SMS de cada clase. Guarda TODO en el
-    checkpoint (incluidos los descartados y el texto original en inglés), para que
-    el proceso sea trazable y se pueda retomar si se corta."""
+    """Adapta hasta n_por_clase SMS por clase y guarda todo en el checkpoint, también los descartados."""
     rng = random.Random(seed)
     candidatos = seleccionar_candidatos(referencia, seed=seed)
 
@@ -149,9 +139,8 @@ def adaptar_corpus_internacional(client, modelo, referencia, n_por_clase=1000, t
         print(f"Checkpoint encontrado: {len(filas)} SMS ya procesados. Se continúa desde ahí.")
         ham_hechos = sum(1 for f in filas if f["label"] == "HAM" and not f["descartado"])
         if solo_checkpoint and ham_hechos >= n_por_clase:
-            # Modo reproducción: el checkpoint ya está completo, así que se usa tal cual,
-            # sin nuevas llamadas a Gemini, y el dataset sale idéntico al de la corrida original.
-            # (Si la corrida se cortó a medias, el checkpoint está incompleto y se continúa).
+            # si el checkpoint está completo se usa tal cual, sin llamar a Gemini
+            # (si quedó a medias, se continúa desde ahí)
             print("Modo reproducción: no se llama a Gemini; se usa solo el checkpoint.")
             return pd.DataFrame(filas)
     procesados = {f["id_ref"] for f in filas}
@@ -188,7 +177,7 @@ def adaptar_corpus_internacional(client, modelo, referencia, n_por_clase=1000, t
             for i, (_, fila) in enumerate(lote_df.iterrows()):
                 m = por_id.get(i)
                 if m is None:
-                    continue  # id omitido o mal emparejado: se reintentará en otra corrida
+                    continue  # mal emparejado, queda para la siguiente corrida
                 texto = (m.texto_adaptado or "").strip().strip('"')
                 descartado = bool(m.descartar) or not texto or _es_rechazo(texto)
                 gatillo = m.gatillo if (clase == "SMISHING" and m.gatillo in GATILLOS) else None

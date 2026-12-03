@@ -1,6 +1,4 @@
-"""Generación ampliada y controlada de SMS peruanos con Gemini (sección 2.5).
-
-Código tomado del notebook v9, sin cambios.
+"""Generación de SMS peruanos nuevos con Gemini y el catálogo (sección 2.5 del notebook).
 """
 import math
 import os
@@ -18,10 +16,8 @@ from .catalogo import (
 from .gemini import CONTEXTO_INVESTIGACION_TXT, _es_rechazo, llamar_gemini
 
 
-# Generación ampliada con Gemini: en vez de pedir "180 mensajes de urgencia" y confiar
-# en que el modelo varíe solo, cada llamada recibe una combinación distinta de
-# gatillo x escenario x entidad x canal x estilo. La variedad queda garantizada por
-# el plan (y es medible), no por la suerte.
+# En vez de pedir "180 mensajes de urgencia" y esperar que Gemini varíe solo, cada llamada
+# recibe una combinación distinta de gatillo, escenario, entidad, canal y estilo.
 
 
 class TandaMensajes(BaseModel):
@@ -44,12 +40,10 @@ REGLAS_FORMATO_TXT = (
     "- Sin explicaciones, numeración ni comillas: solo la lista de mensajes en el campo pedido."
 )
 
-# --- Refuerzo: dos casos muy comunes en el Perú que el modelo fallaba en las pruebas a mano ---
-# 1) Fraude del "familiar o amigo que cambió de número": el estafador suplanta a una PERSONA
-#    (no a una empresa) y pide el dinero por Yape o Plin como lo haría un conocido.
-# 2) Avisos LEGÍTIMOS que terminan con el número de la central ("si no reconoces esta
-#    operación, llama al..."): sin ellos, el modelo aprende que "llama al..." siempre es fraude.
-# Estos SMS entran completos al dataset final (el muestreo de la sección 3 no los recorta).
+# Refuerzo: dos casos que el modelo fallaba cuando lo probé a mano
+# 1) el familiar o amigo que "cambió de número" y pide plata por Yape o Plin
+# 2) avisos legítimos que terminan con el número de la central
+# estos SMS entran completos al dataset final
 N_REFUERZO_POR_CASO = 140
 
 ESCENARIOS_REFUERZO = {
@@ -75,17 +69,17 @@ SECTORES_AVISO_TELEFONO = ["banca", "cajas_financieras", "billeteras_fintech", "
 
 
 def _repartidor(lista, rng):
-    """Iterador cíclico sobre una copia barajada: reparte los elementos de forma pareja."""
+    """Recorre en ciclo una copia barajada de la lista."""
     copia = list(lista)
     rng.shuffle(copia)
     return cycle(copia)
 
 
 def planificar_generacion(n_smishing, n_ham, tam_lote=10, seed=42, n_refuerzo=N_REFUERZO_POR_CASO):
-    """Arma el plan de llamadas a Gemini. Cada fila es una llamada con su combinación."""
+    """Plan de llamadas a Gemini: una fila por llamada."""
     rng = random.Random(seed)
     por_sector = {s: _repartidor(list(e), rng) for s, e in CATALOGO_ENTIDADES.items()}
-    por_escenario = {}  # repartidor propio para escenarios con entidades concretas
+    por_escenario = {}  # reparto para escenarios con entidades fijas
     canales = _repartidor(["url", "url", "telefono", "whatsapp", "responder"], rng)
     estilos = _repartidor(list(ESTILOS), rng)
     estilos_ham = _repartidor(["natural", "natural", "breve", "detallado"], rng)
@@ -115,7 +109,7 @@ def planificar_generacion(n_smishing, n_ham, tam_lote=10, seed=42, n_refuerzo=N_
         for k in range(llamadas_por_gatillo):
             escenario, sectores, concretas = next(ciclo_esc)
             plan.append({
-                # id estable: si luego se amplía el plan, las llamadas ya hechas conservan su id
+                # id estable para que las llamadas ya hechas no cambien
                 "plan_id": f"S_{gatillo}_{k:03d}", "label": "SMISHING", "trigger": gatillo,
                 "categoria": gatillo, "escenario": escenario,
                 "entidades_sugeridas": "|".join(elegir_entidades(escenario, sectores, concretas, 3)),
@@ -123,8 +117,7 @@ def planificar_generacion(n_smishing, n_ham, tam_lote=10, seed=42, n_refuerzo=N_
                 "lugar": rng.choice(LUGARES_PERU), "n": tam_lote,
             })
 
-    # La ficha define el HAM como mensajes transaccionales o promocionales legítimos:
-    # en lo generado predominan esos (80%); la conversación personal ya llega desde UCI.
+    # en el HAM generado van sobre todo avisos y promociones (80 %); lo personal ya viene del UCI
     pesos_ham = {"notificacion_legitima": 0.60, "promocional_legitimo": 0.20, "conversacion": 0.20}
     llamadas_ham = math.ceil(n_ham / tam_lote)
     enlace_oficial = cycle([False, False, True])
@@ -140,7 +133,7 @@ def planificar_generacion(n_smishing, n_ham, tam_lote=10, seed=42, n_refuerzo=N_
                 "estilo": next(estilos_ham), "lugar": rng.choice(LUGARES_PERU), "n": tam_lote,
             })
 
-    # Refuerzo: se planifica después del resto para que los plan_id anteriores no cambien.
+    # el refuerzo va al final para no cambiar los plan_id anteriores
     llamadas_refuerzo = math.ceil(n_refuerzo / tam_lote)
     ciclo_familiar = cycle(ESCENARIOS_REFUERZO["refuerzo_familiar"])
     billeteras = _repartidor(["Yape", "Plin", "Yape", "Plin", "Tunki"], rng)
@@ -154,7 +147,7 @@ def planificar_generacion(n_smishing, n_ham, tam_lote=10, seed=42, n_refuerzo=N_
         })
     ciclo_aviso = cycle(ESCENARIOS_REFUERZO["refuerzo_aviso_telefono"])
     for k in range(llamadas_refuerzo):
-        # Se rota el orden de los sectores para que cada llamada use entidades de otro sector.
+        # rotar sectores entre llamadas
         sectores = SECTORES_AVISO_TELEFONO[k % 5:] + SECTORES_AVISO_TELEFONO[:k % 5]
         plan.append({
             "plan_id": f"R_aviso_telefono_{k:03d}", "label": "HAM", "trigger": None,
@@ -224,7 +217,7 @@ def _prompt_generar(p):
 
 def generar_corpus_peru(client, modelo, plan, archivo_checkpoint="corpus_gemini_peru_v2.csv",
                         pausa_entre_llamadas=1.0):
-    """Ejecuta el plan de generación con checkpoint por llamada (retomable)."""
+    """Ejecuta el plan guardando cada llamada en el checkpoint."""
     filas = []
     if os.path.exists(archivo_checkpoint):
         filas = pd.read_csv(archivo_checkpoint).to_dict("records")

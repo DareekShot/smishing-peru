@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Detector de smishing en el celular</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&family=JetBrains+Mono:wght@400&display=swap">
+<style>
+/* Layout: una columna estrecha de herramienta; resultado arriba, mediciones debajo */
+:root{--bg:#f5f7f7;--panel:#ffffff;--fg:#14211f;--muted:#5b6b68;--line:#d6dfdd;--accent:#0f6b5c;--ok:#1f7a3a;--bad:#b3261e;--okbg:#e5f3e8;--badbg:#fbe9e7;
+--display:'Space Grotesk',system-ui,sans-serif;--body:'Inter',system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1514;--panel:#16201e;--fg:#e4eeec;--muted:#93a6a2;--line:#2a3835;--accent:#4fc2ac;--ok:#6ccf86;--bad:#ff8a80;--okbg:#17301f;--badbg:#3a1c1a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0e1514;--panel:#16201e;--fg:#e4eeec;--muted:#93a6a2;--line:#2a3835;--accent:#4fc2ac;--ok:#6ccf86;--bad:#ff8a80;--okbg:#17301f;--badbg:#3a1c1a;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:var(--body);font-size:15px;line-height:1.5}
+.wrap{max-width:640px;margin:0 auto;padding-block:20px 40px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:16px}
+h1{font-family:var(--display);font-size:1.45rem;margin:0;text-wrap:balance}
+h2{font-family:var(--display);font-size:1.05rem;margin:0}
+p{margin:0}.muted{color:var(--muted);font-size:.88rem}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;display:grid;gap:10px;min-width:0}
+textarea{width:100%;box-sizing:border-box;min-height:110px;font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);resize:vertical}
+textarea:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+button{font:inherit;font-weight:600;border:1px solid var(--accent);background:var(--accent);color:var(--panel);padding:9px 14px;border-radius:8px;cursor:pointer}
+button.sec{background:transparent;color:var(--accent)}
+.ej{font-size:.82rem;font-weight:500;padding:6px 10px}
+.veredicto{border-radius:8px;padding:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.veredicto.s{background:var(--badbg);color:var(--bad)}.veredicto.h{background:var(--okbg);color:var(--ok)}
+.veredicto b{font-family:var(--display);font-size:1.3rem}
+.metricas{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.m{border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.m span{display:block;font-size:.72rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.m strong{font-family:var(--mono);font-size:1.05rem;font-variant-numeric:tabular-nums}
+.tok{font-family:var(--mono);font-size:.8rem;color:var(--muted);word-break:break-word}
+table{border-collapse:collapse;width:100%;font-size:.86rem;font-variant-numeric:tabular-nums}
+td{padding:4px 0;border-bottom:1px solid var(--line)}td:last-child{text-align:right;font-family:var(--mono)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header style="display:grid;gap:6px">
+    <h1>Detector de smishing en el celular</h1>
+    <p class="muted">SVM lineal del artículo (TF-IDF + 7 variables de estilo), ejecutada dentro del navegador del celular, sin internet una vez cargada. Pega un SMS que hayas recibido y mira la clasificación, el tiempo y la memoria.</p>
+  </header>
+
+  <section class="panel">
+    <label for="sms"><h2>SMS a revisar</h2></label>
+    <textarea id="sms">Su cuenta BCP fue bloqueada por seguridad. Verifique urgente en bcp-verifica.info/x8k2</textarea>
+    <div class="row">
+      <button id="btn">Clasificar</button>
+      <button class="sec ej" data-t="Hola ma, se me malogro el cel y este es mi nuevo numero. Yapeame S/ 200 porfa, es urgente">Ejemplo "hola ma"</button>
+      <button class="sec ej" data-t="Hola, ya llegué al trabajo. A las 6 paso por ti para ir al cumple de la tía">Ejemplo legítimo</button>
+      <button class="sec ej" data-t="SUNAT: Tiene una devolucion pendiente de S/ 350.00. Valide sus datos hoy en sunat-devolucion.info">Ejemplo SUNAT</button>
+    </div>
+    <div id="res" class="veredicto h" hidden><b id="clase"></b><span id="riesgo"></span></div>
+    <div class="metricas">
+      <div class="m"><span>Tiempo por SMS</span><strong id="lat">–</strong></div>
+      <div class="m"><span>Primera vez</span><strong id="lat1">–</strong></div>
+      <div class="m"><span>Modelo descargado</span><strong id="tam">–</strong></div>
+      <div class="m"><span>Memoria JS de la página</span><strong id="ram">–</strong></div>
+    </div>
+    <p class="tok" id="tok"></p>
+  </section>
+
+  <section class="panel">
+    <h2>Prueba con los 347 SMS de prueba del artículo</h2>
+    <p class="muted">Clasifica uno por uno los 347 SMS del conjunto de prueba y compara con lo que obtuvo la SVM en Colab (F1-score 98.28 %, 2.93 ms por SMS).</p>
+    <div class="row"><button id="lote" class="sec">Correr la prueba</button></div>
+    <table id="tabla" hidden><tbody></tbody></table>
+  </section>
+
+  <section class="panel">
+    <h2>Este celular</h2>
+    <table><tbody id="disp"></tbody></table>
+    <p class="muted">La memoria es toda la memoria JavaScript que usa la página (modelo, datos y la propia página), así que es un límite superior; solo Chrome la expone, Safari no. El tiempo se mide con el reloj del navegador (performance.now) promediando 200 repeticiones del mismo SMS.</p>
+  </section>
+</div>
+<script>
+// Motor del detector: mismo preprocesamiento, variables y SVM lineal que el notebook.
+function crearMotor(M){
+  const W='[\\p{L}\\p{N}_]', NW='[^\\p{L}\\p{N}_]';
+  const B=`(?:(?<=${W})(?!${W})|(?<!${W})(?=${W}))`; // \b de Python (Unicode)
+  const w=W, d='\\p{Nd}';
+  const URL1=`(https?://\\S+|www\\.\\S+|${B}[a-z0-9][a-z0-9-]*(?:\\.[a-z0-9-]+)*\\.(?:${M.tlds})${B}(?:/\\S*)?)`;
+  const ENLACE=new RegExp(URL1+`|(?:hxxps?|https?):/*\\S+|//\\S+|${B}(?:${w}|-)+(?:\\.(?:${w}|-)+)*\\.-?[a-z](?:${w}|-)*/\\S*`,'giu');
+  const CEL=new RegExp(`(?:\\+?51[\\s-]?(?=9)|(?<!${d}))9${d}{2}[\\s-]?${d}{3}[\\s-]?${d}{3}(?!${d})`,'gu');
+  const FIJO=new RegExp(`\\(?${B}0?1\\)?[\\s-]${d}{3}[\\s-]?${d}{4}${B}|${B}0?1-${d}{7}${B}`,'gu');
+  const TOK=new RegExp(`urltoken|celulartoken|telefonotoken|s/|${d}+(?:[.,]${d}+)?|[a-z]+`,'gu');
+  const STOP=new Set(M.stop), VOC=new Map(M.terms.map((t,i)=>[t,i]));
+  const alias=M.alias.map(a=>a.replace(/[.*+?^${}()|[\]\\\/]/g,'\\$&')).join('|');
+  const ENT=new RegExp(`(?<![a-z0-9])(${alias})(?![a-z0-9])`,'u');
+  const norm=s=>s.toLowerCase().normalize('NFKD').replace(/\p{M}/gu,'');
+  const isDig=c=>/\p{Nd}/u.test(c), isAl=c=>/\p{L}/u.test(c);
+  const contar=(s,p)=>{let n=0,i=0;while((i=s.indexOf(p,i))!==-1){n++;i+=p.length}return n};
+  function preprocesar(texto){
+    let t=texto.replace(ENLACE,' urltoken ').replace(CEL,' celulartoken ').replace(FIJO,' telefonotoken ');
+    t=norm(t); const toks=[];
+    for(const m of t.matchAll(TOK)){const k=m[0]; if(STOP.has(k))continue; toks.push(k);
+      if(isDig(k[0])){ if(toks.length>=2&&toks[toks.length-2]==='s/')toks.push('montotoken');
+        else if(/^\p{Nd}+$/u.test(k)&&k.length>=4&&k.length<=8)toks.push('codigotoken');}}
+    return toks;
+  }
+  function estilo(x){
+    const L=[...x].length, chars=[...x]; const nd=chars.filter(isDig).length;
+    const tn=norm(x); ENLACE.lastIndex=0;
+    const url=new RegExp(ENLACE.source,'iu').test(x)?1:0;
+    const peru=(ENT.test(tn)||tn.includes('s/')||(' '+tn).includes(' soles'))?1:0;
+    let nu=0; for(const p of M.urg) nu+=contar(tn,p);
+    const letras=chars.filter(isAl); const may=letras.length?letras.filter(c=>c!==c.toLowerCase()&&c===c.toUpperCase()).length/letras.length:0;
+    const np_=contar(x,'!')+contar(x,'?');
+    return [L, L?nd/L:0, url, peru, Math.min(nu/3,1), may, Math.min(np_/3,1)];
+  }
+  function puntaje(texto){
+    const toks=preprocesar(texto); const tf=new Map();
+    const add=g=>{if(VOC.has(g)){const i=VOC.get(g);tf.set(i,(tf.get(i)||0)+1)}};
+    toks.forEach((t,i)=>{add(t); if(i+1<toks.length)add(t+' '+toks[i+1]);});
+    let n2=0; const v=[]; for(const [i,c] of tf){const x=c*M.idf[i]; v.push([i,x]); n2+=x*x}
+    const nn=Math.sqrt(n2)||1; let s=M.b;
+    for(const [i,x] of v) s+=M.w[i]*x/nn;
+    const e=estilo(texto); e.forEach((x,j)=>{ s+=M.w_est[j]*(M.max_abs[j]?x/M.max_abs[j]:x)});
+    return {s, toks, e, nterm:v.length};
+  }
+  return {preprocesar, estilo, puntaje, riesgo:f=>100/(1+Math.exp(M.probA*f+M.probB))};
+}
+
+(async function(){
+  const $=id=>document.getElementById(id);
+  const mem=()=>{try{return performance.memory?performance.memory.usedJSHeapSize:null}catch(e){return null}};
+  const kb=b=>(b/1024).toFixed(1)+' KB', mb=b=>(b/1048576).toFixed(2)+' MB';
+  const disp=$('disp'); const fila=(a,b)=>{const tr=document.createElement('tr');tr.innerHTML=`<td>${a}</td><td>${b}</td>`;disp.appendChild(tr)};
+  fila('Navegador', (navigator.userAgentData&&navigator.userAgentData.brands?navigator.userAgentData.brands.map(b=>b.brand).filter(b=>!/Not/.test(b)).join(', '):'')||navigator.userAgent.split(') ').pop());
+  fila('Sistema', navigator.platform||'–'); fila('Núcleos de CPU', navigator.hardwareConcurrency||'–'); fila('RAM del equipo (aprox.)', navigator.deviceMemory?navigator.deviceMemory+' GB':'no disponible');
+  const m0=mem(); let resp, texto;
+  try{ resp=await fetch('modelo.json'); texto=await resp.text(); }catch(e){ $('tok').textContent='No se pudo cargar el modelo: '+e; return; }
+  const bytes=new Blob([texto]).size; const M=JSON.parse(texto); const motor=crearMotor(M);
+  motor.puntaje('calentamiento'); const m1=mem();
+  $('tam').textContent=kb(bytes);
+  $('ram').textContent=(m1!=null)?mb(m1):'no disponible';
+  function clasificar(){
+    const t=$('sms').value.trim(); if(!t) return;
+    const a=performance.now(); const r=motor.puntaje(t); const primera=performance.now()-a;
+    const N=200; const b=performance.now(); for(let i=0;i<N;i++) motor.puntaje(t); const ms=(performance.now()-b)/N;
+    const s=r.s>0; const res=$('res'); res.hidden=false; res.className='veredicto '+(s?'s':'h');
+    $('clase').textContent=s?'SMISHING':'HAM (legítimo)'; $('riesgo').textContent='Riesgo '+motor.riesgo(r.s).toFixed(1)+' %';
+    $('lat').textContent=ms.toFixed(3)+' ms'; $('lat1').textContent=primera.toFixed(2)+' ms';
+    $('tok').textContent='Texto preprocesado: '+r.toks.join(' ');
+  }
+  $('btn').onclick=clasificar;
+  document.querySelectorAll('.ej').forEach(b=>b.onclick=()=>{$('sms').value=b.dataset.t;clasificar()});
+  clasificar();
+  $('lote').onclick=async()=>{
+    $('lote').disabled=true; $('lote').textContent='Corriendo…';
+    const P=await (await fetch('prueba.json')).json(); motor.puntaje(P[0][0]);
+    let tp=0,tn=0,fp=0,fn=0; const a=performance.now();
+    for(const [t,y] of P){const p=motor.puntaje(t).s>0?1:0; if(p&&y)tp++;else if(p&&!y)fp++;else if(!p&&y)fn++;else tn++;}
+    const tot=performance.now()-a; const prec=tp/(tp+fp), rec=tp/(tp+fn), f1=2*prec*rec/(prec+rec);
+    const tb=$('tabla').querySelector('tbody'); tb.innerHTML=''; $('tabla').hidden=false;
+    [['SMS clasificados',P.length],['Exactitud',(100*(tp+tn)/P.length).toFixed(2)+' %'],['Precisión',(100*prec).toFixed(2)+' %'],['Sensibilidad',(100*rec).toFixed(2)+' %'],['F1-score',(100*f1).toFixed(2)+' %'],['Matriz (TN, FP, FN, TP)',`${tn}, ${fp}, ${fn}, ${tp}`],['Tiempo total',tot.toFixed(1)+' ms'],['Tiempo por SMS',(tot/P.length).toFixed(3)+' ms']].forEach(([k,v])=>{const tr=document.createElement('tr');tr.innerHTML=`<td>${k}</td><td>${v}</td>`;tb.appendChild(tr)});
+    const m2=mem(); if(m2!=null){const tr=document.createElement('tr');tr.innerHTML=`<td>Memoria JS de la página tras la prueba</td><td>${mb(m2)}</td>`;tb.appendChild(tr)}
+    $('lote').disabled=false; $('lote').textContent='Correr otra vez';
+  };
+})();
+</script>
+
+</body>
+</html>

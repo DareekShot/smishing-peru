@@ -1,6 +1,5 @@
-"""Llamadas a Gemini con salida JSON y reintentos; idioma y casi-duplicados (sección 2.3).
-
-Código tomado del notebook v9, sin cambios.
+"""Llamadas a Gemini con salida JSON y reintentos, y control de idioma y casi duplicados
+(sección 2.3 del notebook).
 """
 import re
 import time
@@ -12,9 +11,8 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from .catalogo import REGEX_URL, normalizar
 
 
-# Utilidades comunes: (1) llamadas a Gemini con salida JSON con esquema, reintentos
-# con espera exponencial ante límites de cuota (429) y detección de rechazos;
-# (2) control de calidad: idioma, duplicados y casi-duplicados.
+# llamadas a Gemini con salida JSON, reintentos si se pasa la cuota (429) y detección de
+# rechazos; y control de calidad: idioma, duplicados y casi duplicados
 
 CONTEXTO_INVESTIGACION_TXT = (
     "Contexto: esto es investigación académica de ciberseguridad defensiva (tesis universitaria) "
@@ -34,13 +32,13 @@ PATRONES_RECHAZO = [
 
 
 def _es_rechazo(texto):
-    """True si el 'mensaje' devuelto es en realidad un rechazo del modelo, no un SMS."""
+    """True si Gemini respondió con un rechazo en vez de un SMS."""
     t = str(texto).strip().lower()
     return any(p in t for p in PATRONES_RECHAZO)
 
 
 def _diagnosticar_bloqueo(response):
-    """Explica por qué la API no devolvió nada utilizable (filtro de seguridad, corte, etc.)."""
+    """Por qué la API no devolvió nada (filtro de seguridad, corte, etc.)."""
     try:
         retro_prompt = getattr(response, "prompt_feedback", None)
         if retro_prompt is not None and getattr(retro_prompt, "block_reason", None):
@@ -56,9 +54,7 @@ def _diagnosticar_bloqueo(response):
 
 
 SAFETY_SETTINGS = [
-    # Umbrales relajados a "solo bloquear riesgo alto": los filtros por defecto bloquean
-    # con frecuencia la suplantación de entidades aunque el propósito (ejemplos para un
-    # clasificador defensivo) sea legítimo.
+    # con los filtros por defecto se bloquean muchos ejemplos de suplantación
     types.SafetySetting(category=types.HarmCategory.HARM_CATEGORY_HARASSMENT,
                         threshold=types.HarmBlockThreshold.BLOCK_ONLY_HIGH),
     types.SafetySetting(category=types.HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT,
@@ -67,8 +63,7 @@ SAFETY_SETTINGS = [
 
 
 def llamar_gemini(client, modelo, prompt, esquema, temperatura=0.9, max_reintentos=5):
-    """Llama a Gemini pidiendo JSON con el esquema pydantic dado.
-    Devuelve el objeto ya validado, o None si se agotan los reintentos."""
+    """Llama a Gemini y valida la respuesta con el esquema; None si fallan los reintentos."""
     espera = 2
     for intento in range(max_reintentos):
         try:
@@ -100,7 +95,7 @@ def llamar_gemini(client, modelo, prompt, esquema, temperatura=0.9, max_reintent
     return None
 
 
-# --- Control de calidad ---
+# control de calidad
 _MARCADORES_ES = set("""de la que el en y los se del las un por con una su para es al lo como más pero sus le ya
 este sí porque esta entre cuando muy sin sobre también hasta hay donde desde todo nos todos les ni ese eso esto
 qué unos yo otro él tanto esa estos mucho nada cual ella estar estas algo mi mis tú te ti tu tus usted ustedes
@@ -117,8 +112,7 @@ already while ago keep know think tell told see watch home night tomorrow today 
 
 
 def idioma_aproximado(texto):
-    """Heurística ligera: compara palabras funcionales del español y del inglés.
-    'indeterminado' = no se reconoce ninguna (típico de SMS muy cortos)."""
+    """Compara palabras funcionales del español y del inglés; 'indeterminado' si no hay ninguna."""
     palabras = re.findall(r"[a-záéíóúñü']+", str(texto).lower())
     es = sum(p in _MARCADORES_ES for p in palabras)
     en = sum(p in _MARCADORES_EN for p in palabras)
@@ -137,8 +131,7 @@ def normalizar_para_duplicados(texto):
 
 
 def quitar_casi_duplicados(df, columna="text", umbral=0.90, bloque=500):
-    """Elimina mensajes casi idénticos (similitud coseno de n-gramas de caracteres >= umbral),
-    conservando el primero. Devuelve (df_filtrado, n_eliminados)."""
+    """Quita casi duplicados (coseno de n-gramas de caracteres >= umbral). Devuelve (df, n_eliminados)."""
     X = TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), min_df=1).fit_transform(
         df[columna].map(normalizar_para_duplicados))
     conservar = np.ones(X.shape[0], dtype=bool)

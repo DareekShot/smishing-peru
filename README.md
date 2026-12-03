@@ -7,12 +7,18 @@ El notebook arma un corpus de 4,972 SMS en español peruano a partir de tres dat
 ## Estructura
 
 ```
-notebooks/smishing_peru.ipynb   el notebook: los pasos, en el orden del artículo
-src/smishing_peru/              las funciones del notebook, un módulo por sección
-data/checkpoints/               las respuestas guardadas de Gemini (corrida del 25 de octubre de 2026)
-data/corpus/                    el corpus final, con los enlaces reales desactivados
-data/referencia/                aquí van los 3 CSV de referencia (no se suben; ver su README)
-requirements.txt                versiones de la corrida en Colab
+notebooks/smishing_peru.ipynb                    el notebook modular: los pasos, en el orden del artículo
+notebooks/smishing_peru_corrida_completa.ipynb   la corrida de Colab con todas las salidas, incluida la
+                                                 sección 10 (aporte de los SMS generados, mitades de IMC25,
+                                                 memoria RAM y exportación del modelo para el celular)
+src/smishing_peru/                               las funciones del notebook modular, un módulo por sección
+data/checkpoints/                                las respuestas guardadas de Gemini (corrida del 25 de octubre de 2026)
+data/corpus/                                     el corpus final, con los enlaces reales desactivados
+data/referencia/                                 aquí van los 3 CSV de referencia (no se suben; ver su README)
+evidencias/revision_humana/                      la revisión a mano de 447 SMS y la clave de la muestra
+evidencias/prueba_celular/                       capturas de la prueba en un iPhone 17
+demo/                                            la SVM en el navegador (index.html, modelo.json, prueba.json)
+requirements.txt                                 versiones de la corrida en Colab
 ```
 
 Módulos de `src/smishing_peru/`:
@@ -33,6 +39,16 @@ Módulos de `src/smishing_peru/`:
 | `diagnostico.py` | 6 | Diagnóstico interpretable de un SMS |
 | `graficos.py` | 7 | Matriz de confusión y curva ROC |
 | `carpeta_trabajo.py` | 0 | Prepara la carpeta `trabajo/` con los datos |
+
+## Relación con el artículo
+
+| Fase de la metodología | Secciones del notebook | Módulos |
+|---|---|---|
+| 1. Construcción del corpus | 1 a 3 | `datos_referencia`, `catalogo`, `gemini`, `adaptacion`, `generacion`, `corpus` |
+| 2. Preprocesamiento del texto | 4 | `preprocesamiento` |
+| 3. Extracción dual de características | 4 | `caracteristicas` |
+| 4. Entrenamiento y selección del modelo | 5.0 a 5.3 | `modelos` |
+| 5. Evaluación y diagnóstico | 5.3.1 a 5.8, 6, 7 y 9 | `estadistica`, `ataques`, `diagnostico`, `graficos` |
 
 ## Cómo correrlo en Colab
 
@@ -68,6 +84,12 @@ Antes, pon los 3 CSV de referencia en `data/referencia/`.
 **El corpus** (`data/corpus/corpus_smishing_peru_publico.csv`) tiene los 4,972 SMS del dataset final, con su clase, su gatillo psicológico, su origen (adaptado o generado), su fuente y el grupo que usa la partición. Es el archivo que el notebook guarda como `evidencias/04b_dataset_publico.csv`, con un cambio: ahí solo se desactivan los enlaces de los SMS adaptados, y aquí también los que Gemini inventó en los SMS generados.
 
 **Los enlaces están desactivados.** Los SMS adaptados llevan el enlace de su mensaje original, y varios son enlaces maliciosos reales. En el corpus y en los checkpoints, `http` aparece como `hxxp` y los puntos del dominio como `[.]`, para que nadie los abra por accidente. El notebook los vuelve a activar solo dentro de `trabajo/`, porque necesita el texto exacto para reproducir el corpus. El modelo no lee el dominio: todos los enlaces pasan a `urltoken` antes del TF-IDF.
+
+## Evidencias
+
+- `evidencias/revision_humana/revision_humana_autor.xlsx`: la revisión a mano de 447 SMS (los 347 de prueba y 100 generados). Para cada SMS se marcó la categoría (fraude, publicidad no solicitada o legítimo), si es realista y si conserva la intención del original. `clave_muestra.csv` une cada id con su texto, su conjunto y su etiqueta en el corpus, y permite recalcular el acuerdo y el kappa.
+- `evidencias/prueba_celular/`: la SVM ejecutada en JavaScript en el navegador de un iPhone 17 clasificó los 347 SMS de prueba con el mismo F1-score (98.28 %), en 0.196 ms por SMS.
+- `demo/`: la misma página de esa prueba. Para usarla, publícala con GitHub Pages; abierta con doble clic, el navegador no deja leer los .json.
 
 ## Reproducibilidad
 

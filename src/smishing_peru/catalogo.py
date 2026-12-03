@@ -1,27 +1,21 @@
-"""Catálogo peruano de entidades y escenarios, y detección de enlaces (sección 2.2).
-
-Código tomado del notebook v9, sin cambios.
+"""Catálogo peruano de entidades y escenarios, y detección de enlaces (sección 2.2 del notebook).
 """
 import re
 import unicodedata
 
 
 # Catálogo peruano: entidades por sector, escenarios de fraude y escenarios legítimos.
-# Es la "fuente única de verdad" del contexto peruano: la usan la adaptación del
-# corpus internacional (2.4), la generación ampliada (2.5), el extractor de
-# características (4) y el diagnóstico explicativo (6).
+# Lo usan la adaptación (2.4), la generación (2.5), el extractor de variables (4) y el diagnóstico (6).
 
 
 def normalizar(texto):
-    """Minúsculas y sin tildes, para comparar palabras clave sin depender de acentos."""
+    """Minúsculas y sin tildes."""
     t = unicodedata.normalize("NFKD", str(texto).lower())
     return "".join(c for c in t if not unicodedata.combining(c))
 
 
-# --- Entidades peruanas o que operan en el Perú, agrupadas por sector ---
-# Clave = nombre como aparece en un SMS; valor = alias "seguros" para detectarla en
-# texto. Se evitan alias ambiguos (p. ej. "Claro" también es "claro que sí",
-# "Prima" también es "mi prima", "Rímac" también es un distrito).
+# Entidades peruanas o que operan en el Perú, por sector, cada una con sus alias para buscarla
+# en el texto (sin alias ambiguos como "claro", "prima" o "rimac", que también son palabras comunes).
 CATALOGO_ENTIDADES = {
     "banca": {
         "BCP": ['bcp', 'banco de credito', 'viabcp'],
@@ -355,8 +349,7 @@ CATALOGO_ENTIDADES = {
     },
 }
 
-# Alias más específicos para nombres que también son palabras comunes del español
-# ("línea", "juntos", "metro", "max"...): evita detectar entidades donde no las hay.
+# alias más específicos para los nombres que también son palabras comunes (línea, juntos, metro, max)
 _ALIAS_ESPECIFICOS = {
     "Metro": ["supermercados metro", "metro:"], "Paris": ["tiendas paris"], "Línea": ["empresa linea", "transportes linea"],
     "Maestro": ["maestro home", "tiendas maestro"], "Mass": ["tiendas mass", "mass:"], "Max": ["hbo max"],
@@ -376,10 +369,10 @@ for _sector in CATALOGO_ENTIDADES.values():
         if _ent in _ALIAS_ESPECIFICOS:
             _sector[_ent] = _ALIAS_ESPECIFICOS[_ent]
 
-# Mapa plano entidad -> sector, útil para reportes.
+# a qué sector pertenece cada entidad
 SECTOR_DE_ENTIDAD = {ent: sector for sector, ents in CATALOGO_ENTIDADES.items() for ent in ents}
 
-# Patrones de detección (con límites de palabra) de cada entidad.
+# patrón de cada entidad, con límites de palabra
 _PATRONES_ENTIDAD = {
     ent: re.compile(r"(?<![a-z0-9])(" + "|".join(re.escape(a) for a in alias) + r")(?![a-z0-9])")
     for sector in CATALOGO_ENTIDADES.values() for ent, alias in sector.items()
@@ -392,10 +385,8 @@ def detectar_entidades(texto):
     return [ent for ent, patron in _PATRONES_ENTIDAD.items() if patron.search(t)]
 
 
-# --- Detección de URLs (una sola definición para todo el notebook) ---
-# Dominios con TLD conocido (incluye acortadores como bit.ly, cutt.ly, wa.me, t.co)
-# y enlaces con esquema o "www.". Se exige \b tras el TLD para no confundir texto
-# normal ("pago.todo") con un enlace.
+# URLs: dominios con TLD conocido (también acortadores como bit.ly o wa.me) y enlaces con http
+# o www. El \b después del TLD evita confundir texto normal ("pago.todo") con un enlace.
 _TLDS = ("com|net|org|info|biz|xyz|top|online|click|site|link|app|live|shop|store|club|vip|website|"
          "space|lat|pe|ly|co|me|io|to|gl|cc|us|es|tk|ml|ga|cf|gq|cn|ru|icu|buzz|win|bid|loan|work|page")
 
@@ -403,17 +394,14 @@ REGEX_URL = re.compile(
     rf"(https?://\S+|www\.\S+|\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:{_TLDS})\b(?:/\S*)?)",
     re.IGNORECASE)
 
-# v7: para el preprocesamiento y el diagnóstico, además de REGEX_URL se reconocen enlaces
-# ofuscados como los de los SMISHING reales (//unusa.id/9rua, sqanzq.-com/cb81, http:/95.141.32.7,
-# hxxp://...), que no terminan en una extensión conocida. REGEX_URL se sigue usando en el
-# control de calidad de la sección 3, para que el corpus construido no cambie.
+# Para el preprocesamiento y el diagnóstico también se reconocen los enlaces ofuscados de los
+# SMISHING reales (//unusa.id/9rua, http:/95.141.32.7, hxxp://...). REGEX_URL se sigue usando en
+# el control de calidad de la sección 3, para que el corpus no cambie.
 REGEX_ENLACE_AMPLIO = re.compile(
     REGEX_URL.pattern + r"|(?:hxxps?|https?):/*\S+|//\S+|\b[\w-]+(?:\.[\w-]+)*\.-?[a-z][\w-]*/\S*", re.IGNORECASE)
 
-# --- Escenarios de SMISHING por gatillo psicológico (Cialdini, vía Shim et al., 2024) ---
-# Cada escenario: (descripción, sectores de donde tomar la entidad, entidades concretas).
-# Si se dan entidades concretas, se usan esas (p. ej. una papeleta solo la cobra SAT
-# Lima, SUTRAN, el MTC o una municipalidad, nunca EsSalud).
+# Escenarios de SMISHING por gatillo (Shim et al., 2024): descripción, sectores y, si hace falta,
+# entidades concretas (una papeleta solo la cobra SAT Lima, SUTRAN, el MTC o una municipalidad).
 ESCENARIOS_SMISHING = {
     "URGENCIA_MIEDO": [
         ("cuenta o tarjeta bloqueada por 'seguridad'", ["banca"], None),
@@ -477,8 +465,8 @@ ESCENARIOS_SMISHING = {
     ],
 }
 
-# Cómo "llama a la acción" el estafador. Varía para que el modelo no aprenda que
-# smishing == tiene URL (hay estafas sin enlace: llamar, escribir a WhatsApp, etc.).
+# cómo pide actuar el estafador; varía para que el modelo no aprenda que smishing = tiene URL
+# (hay estafas sin enlace: llamar, escribir por WhatsApp, etc.)
 CANALES_SMISHING = {
     "url": "incluye un enlace corto ficticio y verosímil (dominio inventado, no uno real)",
     "telefono": "en vez de enlace, pide llamar a un número de teléfono peruano ficticio",
@@ -486,8 +474,7 @@ CANALES_SMISHING = {
     "responder": "pide responder el SMS con un código, DNI o dato personal, sin enlaces",
 }
 
-# Estilos de redacción del SMISHING: el fraude real no siempre es formal ni tiene
-# faltas; también se escribe informal y con jerga (p. ej. el "familiar" o el vendedor).
+# estilos del SMISHING: el fraude real también se escribe informal y con jerga
 ESTILOS = {
     "corporativo": "tono formal que imita el lenguaje corporativo de la entidad",
     "alarmista": "tono alarmista, con alguna palabra en MAYÚSCULAS",
@@ -496,17 +483,15 @@ ESTILOS = {
     "breve": "muy corto, menos de 90 caracteres",
 }
 
-# Estilos del HAM: también hay HAM muy corto y HAM largo, para que la longitud no
-# sea un atajo entre clases.
+# estilos del HAM: también hay HAM muy corto y muy largo, para que la longitud no sea un atajo
 ESTILOS_HAM = {
     "natural": "longitud natural para ese tipo de mensaje",
     "breve": "muy corto, menos de 60 caracteres",
     "detallado": "más largo, cerca de 160 caracteres",
 }
 
-# --- Escenarios de HAM (mensajes legítimos) ---
-# Incluyen notificaciones REALES de las mismas entidades (hard negatives): así el
-# modelo aprende que mencionar al BCP o a SUNAT no es, por sí solo, fraude.
+# Escenarios de HAM. Incluyen avisos reales de las mismas entidades, para que el modelo aprenda
+# que mencionar al BCP o a SUNAT no es fraude por sí solo.
 ESCENARIOS_HAM = {
     "notificacion_legitima": [
         ("confirmación de un consumo con tarjeta, sin pedir datos ni enlaces", ["banca"], None),
@@ -550,7 +535,7 @@ ESCENARIOS_HAM = {
     ],
 }
 
-# Detalles "hiperlocales" para que los mensajes suenen peruanos de verdad.
+# detalles locales para que los SMS suenen peruanos
 LUGARES_PERU = ["Miraflores", "San Juan de Lurigancho", "Surco", "Los Olivos", "Comas", "Callao",
                 "Villa El Salvador", "San Miguel", "Arequipa", "Trujillo", "Chiclayo", "Piura",
                 "Cusco", "Huancayo", "Iquitos", "Ate", "Chorrillos", "La Molina", "Breña", "Independencia",

@@ -1,6 +1,5 @@
-"""Preprocesamiento del texto: desofuscación, normalización y stopwords (sección 4).
-
-Código tomado del notebook v9, sin cambios.
+"""Preprocesamiento del texto: desofuscación, normalización y stopwords
+(sección 4 del notebook).
 """
 import re
 import unicodedata
@@ -10,12 +9,10 @@ from sklearn.base import BaseEstimator, TransformerMixin
 from .catalogo import REGEX_ENLACE_AMPLIO, normalizar
 
 
-# Preprocesamiento NLP y extractor de características estilísticas/estructurales
-# v5: se agregan desofuscar() (defensa adversaria, opcional) y PreprocesadorTexto (para el pipeline).
+# Preprocesamiento del texto, y desofuscar() para la variante robusta
 
-# --- Stopwords adaptadas al español peruano (ficha, Fase 2) ---
-# Base: lista estándar de stopwords del español (la de NLTK, sin tildes), que incluye
-# artículos, preposiciones, conjunciones, pronombres y formas de ser/estar/haber/tener.
+# Stopwords
+# base: stopwords del español de NLTK, sin tildes
 STOPWORDS_BASE_ES = set(normalizar(" ".join("""
 de la que el en y a los del se las por un para con no una su al lo como mas pero sus le ya o este si porque
 esta entre cuando muy sin sobre tambien me hasta hay donde quien desde todo nos durante todos uno les ni contra
@@ -37,17 +34,12 @@ tuviste tuvo tuvimos tuvisteis tuvieron tuviera tuvieras tuvieramos tuvierais tu
 tenida tenidos tenidas tened usted ustedes
 """.split())).split())
 
-# "Adaptadas al español peruano" significa dos cosas:
-# 1) Se PROTEGEN palabras que la lista estándar elimina pero que en el smishing peruano
-#    llevan señal:
-#    - el registro: el estafador imita el trato corporativo formal ("Estimado cliente,
-#      su cuenta...") y la conversación real tutea ("tu", "te");
-#    - la negación ("no comparta su clave" frente a "no pierda su premio");
-#    - "ya", partícula muy frecuente del habla peruana ("ya pe", "ya te yapeé").
+# cambios para el español peruano:
+# 1) se mantienen palabras con señal: el trato formal ("estimado cliente"), el tuteo,
+#    la negación ("no comparta su clave") y el "ya" ("ya pe")
 PALABRAS_PROTEGIDAS = {"no", "si", "su", "sus", "tu", "tus", "te", "usted", "ustedes", "ya", "mi", "mis"}
 
-# 2) Se AGREGAN las abreviaturas de chat peruanas que son solo palabras funcionales
-#    escritas en corto (q = que, xq/pq = porque, d = de, tmb = también, x = por).
+# 2) se agregan abreviaturas de chat: q, xq, pq, d, tmb, x
 STOPWORDS_CHAT_PERU = {"q", "k", "xq", "pq", "porq", "d", "tmb", "tb", "x"}
 
 STOPWORDS_PERU = (STOPWORDS_BASE_ES - PALABRAS_PROTEGIDAS) | STOPWORDS_CHAT_PERU
@@ -58,18 +50,15 @@ REGEX_CELULAR = re.compile(r"(?:\+?51[\s-]?(?=9)|(?<!\d))9\d{2}[\s-]?\d{3}[\s-]?
 
 REGEX_FIJO = re.compile(r"\(?\b0?1\)?[\s-]\d{3}[\s-]?\d{4}\b|\b0?1-\d{7}\b")
 
-# --- Desofuscación (defensa ante ataques adversarios, sección 5.5) ---
-# Para evadir los filtros, los estafadores alteran las palabras clave: homoglifos (letras
-# cirílicas o griegas idénticas a las latinas, p. ej. "ВСР" en vez de "BCP"), "leet"
-# (bl0queada, v3rifique, Y4pe), letras separadas ("b l o q u e a d a", "B.C.P") y
-# caracteres invisibles. desofuscar() deshace esas alteraciones ANTES del preprocesado.
-# Solo se usa en la variante robusta (robusto=True); el modelo principal no la usa.
+# Desofuscación (solo en la variante robusta, sección 5.5)
+# deshace homoglifos ("ВСР"), leet (bl0queada), letras separadas (b l o q u e a d a)
+# y caracteres invisibles
 HOMOGLIFOS = str.maketrans({
-    # cirílico -> latino
+    # cirílico a latino
     "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x", "і": "i", "ј": "j", "ѕ": "s",
     "А": "A", "В": "B", "Е": "E", "К": "K", "М": "M", "Н": "H", "О": "O", "Р": "P", "С": "C", "Т": "T",
     "Х": "X", "І": "I",
-    # griego -> latino
+    # griego a latino
     "α": "a", "ε": "e", "ι": "i", "κ": "k", "ν": "v", "ο": "o", "ρ": "p", "τ": "t", "υ": "u", "χ": "x",
     "Α": "A", "Β": "B", "Ε": "E", "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M", "Ν": "N", "Ο": "O",
     "Ρ": "P", "Τ": "T", "Υ": "Y", "Χ": "X",
@@ -92,8 +81,7 @@ def _quitar_leet(match):
     palabra = match.group(0)
     letras = sum(c.isalpha() for c in palabra)
     sustituibles = [i for i, c in enumerate(palabra) if c in LEET or c == "1"]
-    # Se exige que sea una palabra (3+ letras), que no tenga otros dígitos (2, 6, 8, 9: es un
-    # código o un año, p. ej. "SOAT2024") y que cada carácter sustituible toque una letra.
+    # solo palabras de 3+ letras sin otros dígitos (para no tocar códigos como SOAT2024)
     es_correo = "@" in palabra and match.string[match.end():match.end() + 1] == "."
     if (letras < 3 or len(sustituibles) > letras or es_correo or "_" in palabra
             or any(c.isdigit() and c not in LEET and c != "1" for c in palabra)):
@@ -104,7 +92,7 @@ def _quitar_leet(match):
             return palabra
     salida = []
     for i, c in enumerate(palabra):
-        if c == "1":  # "1" es "l" antes de vocal (b1oqueada, c1ave) y si no, "i" (s1n, pr1mer)
+        if c == "1":  # "1" es "l" antes de vocal y si no "i"
             siguiente = palabra[i + 1:i + 2].lower()
             salida.append("l" if siguiente and siguiente in "aeiouáéíóú" else "i")
         else:
@@ -116,7 +104,7 @@ def desofuscar(texto):
     """Revierte homoglifos, leet, letras separadas y caracteres invisibles."""
     if not isinstance(texto, str):
         return ""
-    t = unicodedata.normalize("NFKC", texto)   # letras "de ancho completo" o matemáticas -> normales
+    t = unicodedata.normalize("NFKC", texto)  # letras de ancho completo a normales
     t = REGEX_INVISIBLES.sub("", t)
     t = t.translate(HOMOGLIFOS)
     t = REGEX_LETRAS_SEPARADAS.sub(lambda m: REGEX_SEPARADORES.sub("", m.group(0)), t)
@@ -125,15 +113,11 @@ def desofuscar(texto):
 
 def preprocesar_texto(texto, quitar_stopwords=True, robusto=False):
     """
-    1. Normaliza: minúsculas y sin tildes (unifica "nación" y "nacion").
-    2. Enmascara URLs ('urltoken') y teléfonos ('celulartoken', 'telefonotoken'): se
-       conserva la señal "pide entrar a un enlace / llamar a un número" sin memorizar
-       dominios ni números concretos.
-    3. Tokeniza conservando montos, códigos numéricos y el símbolo de soles 's/', y
-       además marca cada número por su forma: 'montotoken' (cifra tras 's/') y
-       'codigotoken' (código de 4 a 8 dígitos). El número literal se conserva.
-    4. Quita las stopwords adaptadas al español peruano (opcional, para la ablación).
-    Con robusto=True, antes de todo se aplica desofuscar() (sección 5.5).
+    1. minúsculas y sin tildes
+    2. URLs a urltoken y teléfonos a celulartoken o telefonotoken
+    3. tokeniza conservando montos, códigos y 's/', y marca montotoken y codigotoken
+    4. quita stopwords (opcional)
+    Con robusto=True primero aplica desofuscar().
     """
     if not isinstance(texto, str):
         return ""
@@ -157,9 +141,7 @@ def preprocesar_texto(texto, quitar_stopwords=True, robusto=False):
 
 
 class PreprocesadorTexto(BaseEstimator, TransformerMixin):
-    """Paso de preprocesado dentro del pipeline de sklearn (sección 5): recibe los SMS en
-    texto plano y devuelve el texto normalizado y tokenizado que usa el TF-IDF. No aprende
-    nada de los datos (son reglas fijas)."""
+    """Preprocesado como paso del pipeline (reglas fijas, no aprende nada)."""
 
     def __init__(self, quitar_stopwords=True, robusto=False):
         self.quitar_stopwords = quitar_stopwords

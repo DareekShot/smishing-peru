@@ -1,6 +1,4 @@
-"""Ataques adversarios sobre los SMS para medir la robustez (sección 5.5).
-
-Código tomado del notebook v9, sin cambios.
+"""Ataques adversarios sobre los SMISHING del test (sección 5.5 del notebook).
 """
 import re
 
@@ -9,16 +7,12 @@ import numpy as np
 from .catalogo import REGEX_ENLACE_AMPLIO
 
 
-# --- 5.5 Robustez adversaria: ¿el modelo resiste SMS alterados para evadirlo? ---
-# Salinas Bolaños y Ticona (2025) evaluaron su modelo con fraudes alterados por ataques
-# adversarios, y Bajaj y Vishwakarma (2023) y Salman et al. (2024) muestran que los cambios
-# de caracteres (sobre todo el espaciado entre letras) evaden a muchos clasificadores. Aquí
-# se alteran los SMISHING del test con 6 ataques aplicados a las 3 palabras del SMS que más
-# empujan al modelo hacia SMISHING (el peor caso: el atacante sabe qué palabras delatan el
-# fraude) y se mide cuántos se siguen detectando (recall). Después se repite con la
-# variante robusta del mismo modelo (desofuscar() antes del preprocesado, sección 4),
-# entrenada con el mismo train. El HAM no se altera: al estafador solo le interesa que su
-# SMISHING pase como HAM.
+# 5.5 Ataques adversarios
+# Bajaj y Vishwakarma (2023) y Salman et al. (2024) muestran que cambiar caracteres (sobre todo
+# separar letras) evade a muchos clasificadores, y Salinas y Ticona (2025) probaron su modelo con
+# fraudes alterados. Aquí se alteran los SMISHING del test con 6 ataques sobre las 3 palabras que
+# más empujan al modelo hacia SMISHING (el peor caso) y se mide cuántos se siguen detectando,
+# con y sin desofuscar(). El HAM no se toca: al estafador solo le importa que su SMS pase.
 
 CIRILICO = {"a": "а", "e": "е", "o": "о", "c": "с", "p": "р", "x": "х", "y": "у", "i": "і", "s": "ѕ", "j": "ј",
             "A": "А", "B": "В", "E": "Е", "K": "К", "M": "М", "H": "Н", "O": "О", "P": "Р", "C": "С", "T": "Т",
@@ -44,7 +38,7 @@ def _leet(palabra, rng):
 def _intercambio(palabra, rng):
     if len(palabra) < 4:
         return palabra
-    i = rng.randint(1, len(palabra) - 3)  # se dejan fijas la primera y la última letra
+    i = rng.randint(1, len(palabra) - 3)  # primera y última letra fijas
     return palabra[:i] + palabra[i + 1] + palabra[i] + palabra[i + 2:]
 
 
@@ -69,7 +63,7 @@ REGEX_PALABRA = re.compile(r"[^\W\d_]{3,}")  # palabras de 3+ letras (sin númer
 
 
 def _puntaje(modelo, textos):
-    """Qué tan SMISHING ve el modelo cada texto (función de decisión o probabilidad)."""
+    """Puntaje de SMISHING (decision_function o probabilidad)."""
     if hasattr(modelo, "decision_function"):
         return modelo.decision_function(textos)
     return modelo.predict_proba(textos)[:, 1]

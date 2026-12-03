@@ -1,6 +1,5 @@
-"""Intervalos de confianza por bootstrap, test de McNemar y corrección de Holm (sección 5.3.1).
-
-Código tomado del notebook v9, sin cambios.
+"""Intervalos de confianza por bootstrap, test de McNemar y corrección de Holm
+(sección 5.3.1 del notebook).
 """
 import numpy as np
 import pandas as pd
@@ -10,11 +9,8 @@ from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_sc
 from .modelos import RANDOM_STATE
 
 
-# --- 5.3.1 ¿Las diferencias son significativas? Intervalos de confianza y test de McNemar ---
-# Siguiendo a Rasol Al Saidat et al. (2026): (a) intervalo de confianza del 95 % por bootstrap
-# para las métricas del modelo final, y (b) test de McNemar entre el modelo final y cada
-# candidato, sobre las MISMAS predicciones del test, con corrección de Holm. Nada de esto se
-# usa para elegir el modelo (eso ya se decidió con la validación cruzada): solo dice cuánta
+# 5.3.1 IC por bootstrap y McNemar con Holm (como Rasol Al Saidat et al., 2026)
+# No sirven para elegir el modelo (eso ya se hizo con la validación cruzada): solo dicen cuánta
 # confianza merecen las diferencias que se ven en el test.
 
 
@@ -24,9 +20,7 @@ def _metricas(y_t, y_p):
 
 
 def intervalo_bootstrap(y_t, y_p, grupos=None, n_boot=2000, seed=RANDOM_STATE):
-    """IC del 95 % por percentiles. Con 'grupos' se remuestrean grupos completos (bootstrap
-    por conglomerados): los SMS de un mismo grupo no son independientes, así que este
-    intervalo es el más honesto."""
+    """IC del 95 % por percentiles; con 'grupos' se remuestrean grupos completos."""
     rng = np.random.RandomState(seed)
     if grupos is None:
         unidades = [np.array([i]) for i in range(len(y_t))]

@@ -1,13 +1,11 @@
-"""Matriz de confusión y curva ROC (sección 7).
-
-Código tomado del notebook v9, sin cambios.
+"""Matriz de confusión y curva ROC (sección 7 del notebook).
 """
 import matplotlib.pyplot as plt
 import seaborn as sns
 from sklearn.metrics import auc, confusion_matrix, roc_curve
 
 
-# Visualización de resultados: matriz de confusión y curva ROC
+# Matriz de confusión y curva ROC
 
 
 def graficar_matriz_confusion(y_test, y_pred, label_encoder, ax=None, titulo="Matriz de Confusión"):

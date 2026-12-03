@@ -1,6 +1,4 @@
-"""Variables estilísticas y estructurales, con lógica difusa (sección 4).
-
-Código tomado del notebook v9, sin cambios.
+"""Las 7 variables estilísticas y su versión con lógica difusa (sección 4 del notebook).
 """
 import re
 
@@ -11,16 +9,15 @@ from .catalogo import CATALOGO_ENTIDADES, REGEX_ENLACE_AMPLIO, normalizar
 from .preprocesamiento import desofuscar
 
 
-# Indicadores de urgencia / bloqueo (gatillo URGENCIA_MIEDO), ya sin tildes.
+# palabras de urgencia o bloqueo (gatillo URGENCIA_MIEDO), sin tildes
 PALABRAS_URGENCIA = [
     "urgente", "bloquead", "suspend", "expira", "vence", "inmediat", "ahora mismo", "hoy mismo",
     "24 horas", "24h", "ultimo aviso", "verifique", "verificar ahora", "sera cancelad",
     "sera desactivad", "desactivad", "embargo", "multa", "alerta", "no reconocid",
 ]
 
-# Un solo patrón con TODOS los alias del catálogo: da el mismo resultado que
-# bool(detectar_entidades(texto)), pero ~30 veces más rápido (importa porque en la v5 el
-# extractor se recalcula dentro de cada pliegue de la validación cruzada).
+# un solo patrón con todos los alias del catálogo: da lo mismo que bool(detectar_entidades(texto)),
+# pero es unas 30 veces más rápido, y el extractor se recalcula en cada pliegue
 _ALIAS_CATALOGO = sorted({a for ents in CATALOGO_ENTIDADES.values() for alias in ents.values() for a in alias},
                          key=len, reverse=True)
 
@@ -35,8 +32,7 @@ def menciona_contexto_peruano(texto):
 
 
 def _membresia_triangular(x, a, b, c):
-    '''Función de membresía triangular estándar de lógica difusa: sube linealmente
-    de 0 a 1 entre a y b, y baja linealmente de 1 a 0 entre b y c.'''
+    '''Membresía triangular: sube de 0 a 1 entre a y b y baja de 1 a 0 entre b y c.'''
     if x <= a or x >= c:
         return 0.0
     if x == b:
@@ -47,11 +43,7 @@ def _membresia_triangular(x, a, b, c):
 
 
 def _fuzzificar(x, bajo, medio, alto):
-    '''Convierte un valor crudo en 3 grados de membresía difusa (bajo/medio/alto).
-    v5: "bajo" y "alto" son hombros (trapecios abiertos): todo valor por debajo de "bajo"
-    tiene membresía 1 en "bajo" y todo valor por encima de "alto", membresía 1 en "alto".
-    En la v4 eran triángulos cerrados, así que los valores extremos (p. ej. un SMS todo en
-    MAYÚSCULAS o de más de 210 caracteres) quedaban con membresía 0 en los tres conjuntos.'''
+    '''Grados bajo/medio/alto de un valor. "bajo" y "alto" son abiertos, así los extremos quedan con 1.'''
     g_bajo = 1.0 if x <= bajo else _membresia_triangular(x, bajo - (medio - bajo), bajo, medio)
     g_medio = _membresia_triangular(x, bajo, medio, alto)
     g_alto = 1.0 if x >= alto else _membresia_triangular(x, medio, alto, alto + (alto - medio))
@@ -60,13 +52,10 @@ def _fuzzificar(x, bajo, medio, alto):
 
 class StylisticFeatureExtractor(BaseEstimator, TransformerMixin):
     '''
-    Extrae 7 señales estructurales de un SMS: longitud, proporción de dígitos,
-    presencia de URL, mención de contexto peruano (entidad del catálogo o soles),
-    score de urgencia, proporción de mayúsculas y densidad de puntuación de énfasis.
-
-    usar_logica_difusa=True: las 5 variables continuas se convierten en 3 grados de
-    membresía difusa cada una (17 columnas). False: las 7 variables crudas (ablación).
-    robusto=True: las señales de contenido se buscan en el texto desofuscado (sección 5.5).
+    7 variables de estilo: longitud, proporción de dígitos, URL, contexto peruano (entidad o
+    soles), urgencia, proporción de mayúsculas y signos ! y ?.
+    usar_logica_difusa=True las pasa a grados difusos (17 columnas).
+    robusto=True busca el contenido en el texto desofuscado.
     '''
 
     def __init__(self, usar_logica_difusa=True, robusto=False):
@@ -80,9 +69,8 @@ class StylisticFeatureExtractor(BaseEstimator, TransformerMixin):
         filas = []
         for texto in X:
             texto_raw = texto if isinstance(texto, str) else ""
-            # Las señales de contenido (URL, entidad, urgencia) se buscan en el texto
-            # desofuscado si robusto=True; las de forma (longitud, dígitos, mayúsculas,
-            # puntuación) siempre se miden sobre el SMS tal como llegó.
+            # contenido (URL, entidad, urgencia): en el texto desofuscado si robusto=True;
+            # forma (largo, dígitos, mayúsculas, signos): siempre en el SMS original
             texto_contenido = desofuscar(texto_raw) if self.robusto else texto_raw
             texto_norm = normalizar(texto_contenido)
             longitud = len(texto_raw)

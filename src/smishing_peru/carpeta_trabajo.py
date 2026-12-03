@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 ARCHIVOS_REFERENCIA = ["SMSSpamCollection.csv", "Dataset_5971.csv", "analysisdataset.csv"]
-# nombre en trabajo/ -> nombre en data/checkpoints/
+# nombre del archivo en trabajo/ y en data/checkpoints/
 CHECKPOINTS = {
     "dataset_traducido_adaptado.csv": "dataset_traducido_adaptado_enlaces_desactivados.csv",
     "corpus_gemini_peru_v2.csv": "corpus_gemini_peru_v2_enlaces_desactivados.csv",
@@ -20,7 +20,7 @@ CHECKPOINTS = {
 
 
 def _hxxp(texto):
-    """http -> hxxp en todo el texto, conservando las mayúsculas (Http -> Hxxp, HTTP -> HXXP)."""
+    """Cambia http por hxxp en todo el texto, respetando las mayúsculas (Http a Hxxp, HTTP a HXXP)."""
     return re.sub(r"([hH])([tT])([tT])([pP])",
                   lambda m: m[1] + ("X" if m[2] == "T" else "x") + ("X" if m[3] == "T" else "x") + m[4], texto)
 

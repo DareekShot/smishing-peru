@@ -1,7 +1,5 @@
 """Dataset final: control de calidad, enlaces del original, trazabilidad y versión para publicar
-(secciones 3 a 3.4).
-
-Código tomado del notebook v9, sin cambios.
+(secciones 3 a 3.4 del notebook).
 """
 import re
 
@@ -14,7 +12,7 @@ from .gemini import (
 )
 
 
-# Construcción del dataset final (en español peruano) con control de calidad.
+# Dataset final en español peruano, con control de calidad
 
 
 def control_calidad(df, largo_min=15, largo_max=320, umbral_casi_duplicado=0.90):
@@ -29,8 +27,7 @@ def control_calidad(df, largo_min=15, largo_max=320, umbral_casi_duplicado=0.90)
     df = df[(largo >= largo_min) & (largo <= largo_max)]
     informe[f"tras filtro de longitud ({largo_min}-{largo_max} car.)"] = len(df)
 
-    # Red de seguridad: ningún SMS crudo en inglés entra al dataset (solo sus versiones
-    # adaptadas), pero si Gemini devolviera alguno sin traducir, se detecta y se elimina.
+    # por si acaso: si algún SMS quedó en inglés se elimina
     df["idioma"] = df["text"].map(idioma_aproximado)
     informe["detectados en inglés por la heurística (eliminados)"] = int((df["idioma"] == "en").sum())
     informe["cortos sin palabras funcionales reconocibles (se conservan)"] = int((df["idioma"] == "indeterminado").sum())
@@ -47,7 +44,7 @@ def control_calidad(df, largo_min=15, largo_max=320, umbral_casi_duplicado=0.90)
 
 
 def muestrear_estratificado(df, n, columna, seed=42):
-    """Toma n filas repartidas lo más parejo posible entre los valores de 'columna'."""
+    """n filas repartidas lo más parejo posible entre los valores de 'columna'."""
     if len(df) <= n:
         return df
     grupos = {k: g.sample(frac=1, random_state=seed) for k, g in df.groupby(columna, dropna=False)}
@@ -72,15 +69,14 @@ def construir_dataset_final(df_adaptado, df_generado, n_adaptado_por_clase=1000,
     columnas = ["text", "label", "trigger", "source", "origen", "grupo", "entidades", "categoria",
                 "escenario", "canal", "estilo", "source_original", "text_original"]
     adaptado = df_adaptado.assign(grupo="A_" + df_adaptado["id_ref"].astype(str))
-    # Los 10 SMS de una misma llamada a Gemini comparten plantilla, entidad y escenario:
-    # forman un "grupo" que en el entrenamiento nunca se parte entre train y test.
+    # los SMS de una misma llamada a Gemini forman un grupo (no se separan entre train y test)
     generado = df_generado.assign(grupo="G_" + df_generado["plan_id"].astype(str))
     pool = pd.concat([adaptado, generado], ignore_index=True)
     for c in columnas:
         if c not in pool.columns:
             pool[c] = np.nan
     pool = pool[columnas]
-    # Se barajan juntos para que la deduplicación no favorezca a un origen por su orden.
+    # se barajan juntos para que la deduplicación no dependa del orden
     pool = pool.sample(frac=1, random_state=seed).reset_index(drop=True)
     pool, informe = control_calidad(pool)
 
@@ -89,8 +85,7 @@ def construir_dataset_final(df_adaptado, df_generado, n_adaptado_por_clase=1000,
         objetivo = n_adaptado_por_clase if origen == "adaptado_internacional" else n_generado_por_clase
         col_estrato = "escenario" if origen == "generado_llm" else "trigger"
         if origen == "generado_llm":
-            # El refuerzo (familiar que cambió de número / avisos con teléfono) entra completo;
-            # el muestreo solo recorta el resto de los generados.
+            # el refuerzo entra completo; el muestreo solo recorta el resto de generados
             es_refuerzo = g["grupo"].astype(str).str.startswith("G_R_")
             partes.append(g[es_refuerzo])
             objetivo -= int(es_refuerzo.sum())
@@ -98,8 +93,7 @@ def construir_dataset_final(df_adaptado, df_generado, n_adaptado_por_clase=1000,
         partes.append(muestrear_estratificado(g, objetivo, col_estrato, seed=seed))
     df_final = pd.concat(partes, ignore_index=True)
 
-    # Si a una clase le faltan SMS adaptados (se agotaron los candidatos reales), se
-    # completa con generados de la MISMA clase: se mantiene el balance 2,500 / 2,500.
+    # si faltan adaptados en una clase, se completa con generados de esa clase
     objetivo_clase = n_adaptado_por_clase + n_generado_por_clase
     for label in ["SMISHING", "HAM"]:
         faltan = objetivo_clase - int((df_final["label"] == label).sum())
@@ -115,24 +109,17 @@ def construir_dataset_final(df_adaptado, df_generado, n_adaptado_por_clase=1000,
     return df_final, informe
 
 
-# --- 3.0 Enlaces: en los SMS adaptados se usa el enlace del mensaje original ---
-# Las instrucciones de adaptación (2.4) le pedían a Gemini inventar un enlace peruano cuando
-# el original traía uno, y Gemini solía poner el nombre de la entidad en el dominio (por
-# ejemplo, bcp-seguro.pe). En los originales en inglés eso no es una regla: solo cerca de 1 de
-# cada 4 SMISHING con enlace lleva en el dominio una palabra del mensaje. Para no inventar
-# enlaces en los SMS que vienen de mensajes reales, a cada SMS adaptado se le pone el enlace
-# de su original:
-#  - si los dos tienen enlace, los del adaptado se reemplazan por los del original, en orden;
-#  - si el original tenía enlace y el adaptado no, se deja como está (Gemini cambió el canal,
-#    por ejemplo a un teléfono);
-#  - si el original NO tenía enlace y Gemini agregó uno, el SMS se excluye: quitar el enlace
-#    dejaría la frase incompleta ("ingrese aquí para ...").
-# Los SMS generados no se tocan: son sintéticos y solo se usan para entrenar (sección 5.0).
-# El modelo no lee el dominio, porque los enlaces pasan a "urltoken" antes del TF-IDF.
+# 3.0 Enlaces
+# Gemini inventaba enlaces peruanos (casi siempre con el nombre de la entidad en el dominio),
+# así que a cada SMS adaptado se le pone el enlace de su original:
+#  - si los dos tienen enlace, se usa el del original
+#  - si solo el original tenía, se deja así (Gemini lo cambió por un teléfono, por ejemplo)
+#  - si solo el adaptado tiene, el SMS se excluye
+# El modelo no ve el dominio: los enlaces pasan a urltoken.
 
 
 def buscar_enlaces(texto):
-    """Enlaces del texto (también los ofuscados), sin contar dominios de correo (usuario@gmail.com)."""
+    """Enlaces del texto, incluidos los ofuscados (sin contar correos)."""
     texto = str(texto)
     return [m for m in REGEX_ENLACE_AMPLIO.finditer(texto) if m.start() == 0 or texto[m.start() - 1] != "@"]
 
@@ -142,7 +129,7 @@ def _sin_puntuacion_final(enlace):
 
 
 def usar_enlace_original(texto, texto_original):
-    """Devuelve el SMS adaptado con los enlaces de su original y qué se hizo con él."""
+    """SMS adaptado con los enlaces de su original, y qué se hizo con él."""
     del_original = [_sin_puntuacion_final(m.group(0)) for m in buscar_enlaces(texto_original)]
     en_adaptado = buscar_enlaces(texto)
     if not en_adaptado:
@@ -155,9 +142,7 @@ def usar_enlace_original(texto, texto_original):
     return texto, "Se puso el enlace del original"
 
 
-# --- 3.3 Trazabilidad: el recorrido de los datos, desde los 3 CSV originales hasta el dataset final ---
-# Cada etapa muestra cuántos SMS hay de cada fuente y clase, y todo se guarda en la
-# carpeta "evidencias/" para poder revisarlo fuera del notebook.
+# 3.3 Trazabilidad: SMS por fuente y clase en cada etapa (se guarda en evidencias/)
 
 NOMBRE_FUENTE = {
     "uci_sms_spam": "UCI SMS Spam Collection",
@@ -169,7 +154,7 @@ NOMBRE_FUENTE = {
 
 
 def fuente_detallada(d):
-    """Fuente de cada SMS del dataset final: el CSV original (si es adaptado) o Gemini."""
+    """Fuente de cada SMS: el CSV original si es adaptado, o Gemini."""
     fuente = d["source_original"].where(d["origen"] == "adaptado_internacional", "gemini_llm_peru")
     es_refuerzo = d["categoria"].astype(str).str.startswith("refuerzo")
     return fuente.mask(es_refuerzo, "gemini_refuerzo")
@@ -185,12 +170,9 @@ def _conteo_por_fuente(d, etapa, columna_fuente):
     return t
 
 
-# --- 3.4 Versión del corpus para publicar: enlaces reales desactivados ---
-# Desde la v7, los SMS adaptados llevan el enlace real de su mensaje original (3.0), y varios
-# son enlaces maliciosos reales (por ejemplo, los de Smishtank). Para publicar el corpus se
-# desactivan con la convención habitual en seguridad: "http" pasa a "hxxp" y los puntos del
-# dominio a "[.]", así nadie los abre por accidente. No se inventa ningún enlace, y el dataset
-# de modelado no cambia.
+# 3.4 Versión para publicar, con los enlaces reales desactivados (http pasa a hxxp y el punto a [.])
+# Los SMS adaptados llevan el enlace real de su original y varios son maliciosos, así que se
+# desactivan para que nadie los abra por accidente. El dataset de modelado no cambia.
 
 
 def desactivar_enlace(enlace):

@@ -1,7 +1,5 @@
 """Pipelines, validación cruzada por grupos, comparación de modelos, Grid Search y ensambles
-(sección 5).
-
-Código tomado del notebook v9, sin cambios.
+(sección 5 del notebook).
 """
 import io
 import time
@@ -27,21 +25,16 @@ from .caracteristicas import StylisticFeatureExtractor
 from .preprocesamiento import PreprocesadorTexto
 
 
-# Suite de entrenamiento y comparación de modelos de clasificación
-# v5: cada modelo es un PIPELINE completo (SMS en texto plano -> predicción). Así, en la
-# validación cruzada el TF-IDF y el escalado se reajustan dentro de cada pliegue, sin ver
-# los SMS de validación (en la v4 se ajustaban una vez con todo train y luego se hacía la
-# validación cruzada sobre esas matrices: una fuga leve que inflaba un poco el F1 de CV).
-# v7: los SMS generados con Gemini (data augmentation) se usan solo para entrenar: el test y
-# los pliegues de validación tienen solo SMS adaptados de datasets reales.
+# Entrenamiento y comparación de modelos.
+# Cada modelo es un pipeline completo, del texto a la predicción: en la validación cruzada
+# el TF-IDF y el escalado se ajustan dentro de cada pliegue.
+# Los generados solo entrenan; test y validación son solo SMS adaptados.
 
 RANDOM_STATE = 42
 
 
 def crear_pipeline(modelo, usar_logica_difusa=False, quitar_stopwords=False, robusto=False):
-    """SMS en texto plano -> [TF-IDF del texto preprocesado | 7 variables escaladas] -> modelo.
-    Todo lo que aprende de los datos (vocabulario e IDF del TF-IDF, escala del MaxAbsScaler
-    y el modelo) se ajusta solo con los SMS que recibe en fit()."""
+    """Texto, luego [TF-IDF | 7 variables escaladas] y luego el modelo. Todo se ajusta en fit() con train."""
     variables = FeatureUnion([
         ("tfidf", Pipeline([
             ("preprocesado", PreprocesadorTexto(quitar_stopwords=quitar_stopwords, robusto=robusto)),
@@ -66,10 +59,7 @@ def es_sintetico(grupos):
 
 
 class ValidacionSoloReales:
-    """Validación cruzada en la que los SMS generados (data augmentation) SOLO se usan para
-    entrenar: los pliegues se arman con los SMS adaptados de datasets reales, por grupos y
-    estratificados por clase, y todos los generados se suman siempre a la parte de
-    entrenamiento. Así ningún SMS sintético se usa para validar ni para elegir el modelo."""
+    """CV por grupos con pliegues de validación solo de SMS adaptados; los generados siempre entrenan."""
 
     def __init__(self, n_splits=5, seed=RANDOM_STATE):
         self.n_splits = n_splits
@@ -87,12 +77,8 @@ class ValidacionSoloReales:
 
 
 class CVPorGrupos:
-    """StratifiedGroupKFold que recupera el grupo de cada SMS a partir de su texto. Se usa en
-    la calibración de probabilidades y en el Stacking (sección 5.2): esos modelos hacen su
-    propia validación cruzada interna y no reciben 'groups', así que sin esto podrían separar
-    a dos SMS "hermanos" (misma llamada a Gemini) entre sus pliegues internos. Esos pliegues
-    son parte del ENTRENAMIENTO (ajustan la calibración y el meta-modelo), no de la evaluación,
-    así que ahí los SMS generados sí pueden quedar en las dos partes."""
+    """StratifiedGroupKFold que saca el grupo de cada SMS a partir de su texto. Lo usan la
+    calibración y el Stacking, que no reciben groups."""
 
     def __init__(self, grupo_de_texto, n_splits=3, seed=RANDOM_STATE):
         self.grupo_de_texto = grupo_de_texto
@@ -100,7 +86,7 @@ class CVPorGrupos:
         self.seed = seed
 
     def split(self, X, y=None, groups=None):
-        # Un SMS que no está en el diccionario (p. ej. otro dataset) es su propio grupo.
+        # un SMS que no está en el diccionario es su propio grupo
         grupos = np.array([self.grupo_de_texto.get(t, f"sin_grupo_{i}") for i, t in enumerate(X)])
         return StratifiedGroupKFold(n_splits=self.n_splits, shuffle=True,
                                     random_state=self.seed).split(X, y, grupos)
@@ -110,8 +96,7 @@ class CVPorGrupos:
 
 
 def _forzar_un_hilo(modelo, cambios=None):
-    """Pone n_jobs=1 en el modelo y en todos sus sub-modelos ya entrenados (pasos del
-    pipeline, ensambles, calibración). Devuelve la lista de cambios para restaurarlos."""
+    """Pone n_jobs=1 en el modelo y sus submodelos; devuelve los cambios para restaurarlos."""
     cambios = [] if cambios is None else cambios
     if hasattr(modelo, "n_jobs") and hasattr(modelo, "set_params"):
         cambios.append((modelo, modelo.n_jobs))
@@ -129,15 +114,13 @@ def _forzar_un_hilo(modelo, cambios=None):
 
 
 def medir_latencia_y_tamano(pipeline, textos, n_muestra=200, seed=RANDOM_STATE):
-    """Latencia de inferencia EXTREMO A EXTREMO por SMS (ms): preprocesamiento + TF-IDF +
-    extractor + escalado + predicción, SMS por SMS, sobre una muestra fija del test y en UN
-    SOLO HILO (como correría en un celular). Tamaño: el pipeline completo serializado (KB,
-    proxy de memoria en Edge AI)."""
+    """Latencia por SMS de extremo a extremo (ms), uno por uno y en un solo hilo, y tamaño del
+    pipeline serializado (KB)."""
     rng = np.random.RandomState(seed)
     idx = rng.choice(len(textos), size=min(n_muestra, len(textos)), replace=False)
     cambios = _forzar_un_hilo(pipeline)
     try:
-        pipeline.predict([textos[idx[0]]])  # calentamiento (la primera llamada siempre es más lenta)
+        pipeline.predict([textos[idx[0]]])  # warm-up
         t0 = time.perf_counter()
         for i in idx:
             pipeline.predict([textos[i]])
@@ -151,9 +134,7 @@ def medir_latencia_y_tamano(pipeline, textos, n_muestra=200, seed=RANDOM_STATE):
 
 
 def particion_por_grupos(df, n_folds_test=5, seed=RANDOM_STATE):
-    """Train/test 80/20 hecha SOLO con los SMS adaptados de datasets reales, por grupos y
-    estratificada por clase y dataset de origen. Los SMS generados con Gemini (data
-    augmentation) van todos a train: nunca se usan para evaluar."""
+    """Partición 80/20 por grupos solo con los SMS adaptados; los generados van todos a train."""
     grupos = df["grupo"].values if "grupo" in df.columns else np.arange(len(df))
     origen = df["origen"].values if "origen" in df.columns else np.array(["n/d"] * len(df))
     fuente = df["source_original"].values if "source_original" in df.columns else np.array(["n/d"] * len(df))
@@ -171,8 +152,7 @@ def modelos_base(seed=RANDOM_STATE):
     return {
         "Random Forest": RandomForestClassifier(n_estimators=200, random_state=seed,
                                                  class_weight="balanced", n_jobs=-1),
-        # probability=True solo sirve para el "riesgo %" y la curva ROC: la predicción
-        # (predict) de SVC usa la función de decisión, no esas probabilidades.
+        # probability=True solo para el riesgo % y la ROC; predict usa la función de decisión
         "SVM (kernel lineal)": SVC(kernel="linear", probability=True, class_weight="balanced",
                                     random_state=seed),
         "XGBoost": XGBClassifier(n_estimators=250, max_depth=6, learning_rate=0.15,
@@ -194,12 +174,12 @@ def entrenar_y_comparar(df, cv_folds=5, seed=RANDOM_STATE, usar_logica_difusa=Tr
 
     resultados = []
     modelos_entrenados = {}
-    # Validación cruzada solo sobre train, por grupos y validando solo con SMS reales.
+    # CV solo en train, por grupos, validando con SMS reales
     cv = ValidacionSoloReales(n_splits=cv_folds, seed=seed)
 
     for nombre, clasificador in modelos_base(seed).items():
         pipeline = crear_pipeline(clasificador, usar_logica_difusa, quitar_stopwords)
-        # CV sin fuga: en cada pliegue se reajusta el pipeline COMPLETO (TF-IDF, escalado y modelo).
+        # en cada pliegue se reajusta todo el pipeline
         cv_f1 = cross_val_score(pipeline, X_train_txt, y_train, groups=grupos_train, cv=cv,
                                 scoring="f1", n_jobs=-1)
 
@@ -226,14 +206,14 @@ def entrenar_y_comparar(df, cv_folds=5, seed=RANDOM_STATE, usar_logica_difusa=Tr
         })
         modelos_entrenados[nombre] = pipeline
 
-    # Se ordena por el F1 de validación cruzada (solo train): el test NO se usa para elegir.
+    # se ordena por F1 de CV (el test no se usa para elegir)
     df_resultados = pd.DataFrame(resultados).sort_values("F1 CV (5-fold, media)", ascending=False).reset_index(drop=True)
 
     contexto = {
         "label_encoder": le,
         "X_train_txt": X_train_txt, "y_train": y_train, "grupos_train": grupos_train, "cv": cv,
         "X_test_txt": X_test_txt, "y_test": y_test, "origen_test": origen_test,
-        "idx_train": idx_train, "idx_test": idx_test,  # posiciones en df: permiten ver qué SMS hay en cada partición
+        "idx_train": idx_train, "idx_test": idx_test,  # para ver qué SMS quedó en cada partición
         "grupo_de_texto": dict(zip(X_text, grupos)),
         "modelos_entrenados": modelos_entrenados,
         "usar_logica_difusa": usar_logica_difusa, "quitar_stopwords": quitar_stopwords,
@@ -242,8 +222,7 @@ def entrenar_y_comparar(df, cv_folds=5, seed=RANDOM_STATE, usar_logica_difusa=Tr
 
 
 def fijar_parametro(modelo, nombre, valor):
-    """Copia SIN entrenar del modelo con todos sus parámetros 'nombre' cambiados a 'valor'.
-    Sirve también para ensambles, que contienen varios pipelines (p. ej. robusto=True)."""
+    """Copia sin entrenar del modelo con el parámetro 'nombre' = valor (también en ensambles)."""
     from sklearn.base import clone
     copia = clone(modelo)
     claves = [k for k in copia.get_params(deep=True) if k == nombre or k.endswith("__" + nombre)]
@@ -251,9 +230,9 @@ def fijar_parametro(modelo, nombre, valor):
     return copia
 
 
-# Ajuste de hiperparámetros (Grid Search) de los 4 modelos de la ficha y ensambles (Voting + Stacking)
-# v5: la búsqueda se hace sobre el pipeline completo (el TF-IDF se reajusta en cada pliegue), y
-# la calibración y el Stacking usan pliegues internos por grupos (CVPorGrupos).
+# Grid Search de los 4 modelos y ensambles (votación y stacking).
+# La búsqueda se hace sobre el pipeline completo, y la calibración y el stacking usan pliegues
+# internos por grupos (CVPorGrupos).
 
 
 def afinar_hiperparametros_y_ensamblar(ctx, cv_folds_grid=3, seed=RANDOM_STATE):
@@ -274,9 +253,7 @@ def afinar_hiperparametros_y_ensamblar(ctx, cv_folds_grid=3, seed=RANDOM_STATE):
         print(f"  mejores parámetros: {mejores}  (F1 CV: {gs.best_score_:.4f})")
         return gs
 
-    # SVM: se busca C con LinearSVC (rápido) y solo al final se calibra el mejor para
-    # obtener probabilidades: SVC(probability=True) recalibra en cada fit y volvería
-    # la búsqueda extremadamente lenta.
+    # SVM: se busca C con LinearSVC (más rápido) y al final se calibra el mejor
     gs_svm = buscar("SVM (kernel lineal)", LinearSVC(class_weight="balanced", random_state=seed, max_iter=5000),
                     {"C": [0.1, 1, 5, 10, 50]})
     mejor_c = gs_svm.best_params_["modelo__C"]
@@ -296,8 +273,7 @@ def afinar_hiperparametros_y_ensamblar(ctx, cv_folds_grid=3, seed=RANDOM_STATE):
     voting = VotingClassifier(estimators=[("svm", svm_afinado), ("rf", rf_afinado)], voting="soft")
     voting.fit(X_train, y_train)
 
-    # Stacking: copias sin entrenar (clone) de los modelos afinados, con una Regresión
-    # Logística como meta-modelo que aprende a combinarlos (en vez de solo promediarlos).
+    # Stacking con los modelos afinados y una regresión logística como meta-modelo
     print("Construyendo ensamble por Stacking (SVM + RF + XGBoost -> Regresión Logística)...")
     stacking = StackingClassifier(
         estimators=[("svm", clone(svm_afinado)), ("rf", clone(rf_afinado)), ("xgb", clone(xgb_afinado))],
